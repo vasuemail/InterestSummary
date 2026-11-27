@@ -26,4 +26,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: InterestConsolidator-windows
-          path: dist/InterestConsolidator
+          path: |
+            dist/InterestConsolidator
+            target/interest-consolidator-1.0.jar

@@ -63,52 +63,77 @@ public class InterestConsolidator {
         BigDecimal tds = BigDecimal.ZERO;
     }
 
+    static final String VERSION = "1.1";
+
+    /** Sends everything written to it to two streams (console + in-memory buffer). */
+    static class Tee extends java.io.OutputStream {
+        private final java.io.OutputStream a, b;
+        Tee(java.io.OutputStream a, java.io.OutputStream b) { this.a = a; this.b = b; }
+        @Override public void write(int x) throws IOException { a.write(x); b.write(x); }
+        @Override public void write(byte[] buf, int off, int len) throws IOException {
+            a.write(buf, off, len); b.write(buf, off, len);
+        }
+        @Override public void flush() throws IOException { a.flush(); b.flush(); }
+    }
+
     public static void main(String[] args) throws Exception {
         // Double-clicked (no arguments) -> simple graphical mode
-        if (args.length == 0 && !GraphicsEnvironment.isHeadless()) {
-            runGui();
+        if (args.length == 0) {
+            if (!GraphicsEnvironment.isHeadless()) {
+                runGui();
+            } else {
+                System.err.println("Usage: java -jar interest-consolidator.jar [output.xlsx] <pdf-or-folder>...");
+                System.exit(1);
+            }
             return;
-        }
-        // If the first argument is not an .xlsx name, treat every argument as an input
-        // (PDF file or folder) and save "combined_interest.xlsx" next to the first input.
-        String output;
-        String[] inputs;
-        if (args[0].toLowerCase().endsWith(".xlsx") && args.length >= 2) {
-            output = args[0];
-            inputs = Arrays.copyOfRange(args, 1, args.length);
-        } else {
-            inputs = args;
-            Path first = Paths.get(args[0]).toAbsolutePath();
-            Path dir = Files.isDirectory(first) ? first : first.getParent();
-            output = dir.resolve("combined_interest.xlsx").toString();
         }
 
         boolean noConsole = System.console() == null && !GraphicsEnvironment.isHeadless();
         java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
         java.io.PrintStream oldOut = System.out, oldErr = System.err;
-        if (noConsole) {   // windowed .exe: capture messages and show them in a dialog
-            java.io.PrintStream cap = new java.io.PrintStream(buf, true, "UTF-8");
-            System.setOut(cap);
-            System.setErr(cap);
-        }
+        System.setOut(new java.io.PrintStream(new Tee(oldOut, buf), true, "UTF-8"));
+        System.setErr(new java.io.PrintStream(new Tee(oldErr, buf), true, "UTF-8"));
+        Path logFile = Paths.get(System.getProperty("java.io.tmpdir"), "interest-consolidator.log");
+
         boolean ok = true;
+        String output = "";
         try {
+            System.out.println("Interest Consolidator v" + VERSION + "  args=" + Arrays.toString(args));
+
+            // If the first argument is not an .xlsx name, treat every argument as an input
+            // (PDF file or folder) and save "combined_interest.xlsx" next to the first input.
+            String[] inputs;
+            if (args[0].toLowerCase().endsWith(".xlsx") && args.length >= 2) {
+                output = args[0];
+                inputs = Arrays.copyOfRange(args, 1, args.length);
+            } else {
+                inputs = args;
+                Path first = Paths.get(args[0]).toAbsolutePath();
+                Path dir = Files.isDirectory(first) ? first : first.getParent();
+                output = dir.resolve("combined_interest.xlsx").toString();
+            }
+
             List<Path> pdfs = collectPdfs(inputs);
             if (pdfs.isEmpty()) {
-                System.err.println("No PDF files found.");
+                System.err.println("No PDF files found in: " + Arrays.toString(inputs));
                 ok = false;
             } else {
                 run(output, pdfs);
             }
-        } catch (Exception e) {
-            System.err.println("ERROR: " + e);
+        } catch (Throwable e) {
             ok = false;
+            e.printStackTrace();
         } finally {
+            System.out.flush();
+            System.err.flush();
             System.setOut(oldOut);
             System.setErr(oldErr);
+            try { Files.write(logFile, buf.toByteArray()); } catch (Exception ignored) { }
         }
+
+        System.out.println("Log file: " + logFile);
         if (noConsole) {
-            JTextArea area = new JTextArea(buf.toString("UTF-8"), 16, 70);
+            JTextArea area = new JTextArea(buf.toString("UTF-8") + "\nLog file: " + logFile, 16, 70);
             area.setEditable(false);
             JOptionPane.showMessageDialog(null, new JScrollPane(area),
                     ok ? "Done - saved to " + output : "Failed",
