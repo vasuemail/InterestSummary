@@ -21,9 +21,11 @@ jobs:
         shell: cmd
         run: |
           mkdir stage
-          copy target\interest-consolidator-1.0.jar stage\
-          jpackage --type app-image --name InterestConsolidator --input stage --main-jar interest-consolidator-1.0.jar --main-class com.example.InterestConsolidator --add-modules java.base,java.desktop,java.logging,java.xml,java.naming,java.sql,java.management,jdk.unsupported --java-options "-Xmx1g" --dest dist
+          copy target\interest-consolidator-1.1.jar stage\
+          jpackage --type app-image --name InterestConsolidator --win-console --input stage --main-jar interest-consolidator-1.1.jar --main-class com.example.InterestConsolidator --add-modules java.base,java.desktop,java.logging,java.xml,java.naming,java.sql,java.management,jdk.unsupported --java-options "-Xmx1g" --dest dist
       - uses: actions/upload-artifact@v4
         with:
           name: InterestConsolidator-windows
-          path: dist/InterestConsolidator
+          path: |
+            dist/InterestConsolidator
+            target/interest-consolidator-1.1.jar
