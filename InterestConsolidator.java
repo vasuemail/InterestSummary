@@ -6,6 +6,11 @@ import org.apache.pdfbox.text.PDFTextStripper;
 import org.apache.poi.ss.usermodel.*;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 
+import javax.swing.*;
+import javax.swing.filechooser.FileNameExtensionFilter;
+
+import java.awt.Desktop;
+import java.awt.GraphicsEnvironment;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -59,27 +64,123 @@ public class InterestConsolidator {
     }
 
     public static void main(String[] args) throws Exception {
-        if (args.length < 2) {
-            System.err.println("Usage: java -jar interest-consolidator.jar <output.xlsx> <pdf-or-folder>...");
-            System.exit(1);
+        // Double-clicked (no arguments) -> simple graphical mode
+        if (args.length == 0 && !GraphicsEnvironment.isHeadless()) {
+            runGui();
+            return;
         }
-        String output = args[0];
-        List<Path> pdfs = collectPdfs(Arrays.copyOfRange(args, 1, args.length));
-        if (pdfs.isEmpty()) {
-            System.err.println("No PDF files found.");
-            System.exit(1);
+        // If the first argument is not an .xlsx name, treat every argument as an input
+        // (PDF file or folder) and save "combined_interest.xlsx" next to the first input.
+        String output;
+        String[] inputs;
+        if (args[0].toLowerCase().endsWith(".xlsx") && args.length >= 2) {
+            output = args[0];
+            inputs = Arrays.copyOfRange(args, 1, args.length);
+        } else {
+            inputs = args;
+            Path first = Paths.get(args[0]).toAbsolutePath();
+            Path dir = Files.isDirectory(first) ? first : first.getParent();
+            output = dir.resolve("combined_interest.xlsx").toString();
         }
 
+        boolean noConsole = System.console() == null && !GraphicsEnvironment.isHeadless();
+        java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
+        java.io.PrintStream oldOut = System.out, oldErr = System.err;
+        if (noConsole) {   // windowed .exe: capture messages and show them in a dialog
+            java.io.PrintStream cap = new java.io.PrintStream(buf, true, "UTF-8");
+            System.setOut(cap);
+            System.setErr(cap);
+        }
+        boolean ok = true;
+        try {
+            List<Path> pdfs = collectPdfs(inputs);
+            if (pdfs.isEmpty()) {
+                System.err.println("No PDF files found.");
+                ok = false;
+            } else {
+                run(output, pdfs);
+            }
+        } catch (Exception e) {
+            System.err.println("ERROR: " + e);
+            ok = false;
+        } finally {
+            System.setOut(oldOut);
+            System.setErr(oldErr);
+        }
+        if (noConsole) {
+            JTextArea area = new JTextArea(buf.toString("UTF-8"), 16, 70);
+            area.setEditable(false);
+            JOptionPane.showMessageDialog(null, new JScrollPane(area),
+                    ok ? "Done - saved to " + output : "Failed",
+                    ok ? JOptionPane.INFORMATION_MESSAGE : JOptionPane.ERROR_MESSAGE);
+        }
+        if (!ok) System.exit(1);
+    }
+
+    /** Core logic shared by command-line and GUI modes. */
+    static void run(String output, List<Path> pdfs) throws IOException {
         Map<String, Account> accounts = new LinkedHashMap<>();
         for (Path pdf : pdfs) {
             processPdf(pdf, accounts);
         }
-
         Map<String, HolderTotal> holderTotals = computeHolderTotals(accounts);
         writeWorkbook(output, accounts, holderTotals);
-
         System.out.printf("Processed %d PDF(s): %d unique accounts, %d holders -> %s%n",
                 pdfs.size(), accounts.size(), holderTotals.size(), output);
+    }
+
+    // ---------- simple GUI (used by the Windows .exe) ----------
+
+    private static void runGui() throws Exception {
+        try {
+            UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
+        } catch (Exception ignored) { }
+
+        JFileChooser in = new JFileChooser();
+        in.setDialogTitle("Select the PDF files to combine");
+        in.setMultiSelectionEnabled(true);
+        in.setFileFilter(new FileNameExtensionFilter("PDF files (*.pdf)", "pdf"));
+        if (in.showOpenDialog(null) != JFileChooser.APPROVE_OPTION || in.getSelectedFiles().length == 0) {
+            return;
+        }
+        List<Path> pdfs = new ArrayList<>();
+        for (File f : in.getSelectedFiles()) pdfs.add(f.toPath());
+
+        JFileChooser out = new JFileChooser(in.getCurrentDirectory());
+        out.setDialogTitle("Save combined spreadsheet as");
+        out.setSelectedFile(new File(in.getCurrentDirectory(), "combined_interest.xlsx"));
+        out.setFileFilter(new FileNameExtensionFilter("Excel workbook (*.xlsx)", "xlsx"));
+        if (out.showSaveDialog(null) != JFileChooser.APPROVE_OPTION) return;
+        File target = out.getSelectedFile();
+        if (!target.getName().toLowerCase().endsWith(".xlsx")) {
+            target = new File(target.getParentFile(), target.getName() + ".xlsx");
+        }
+
+        // capture console messages (warnings etc.) so they can be shown to the user
+        java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
+        java.io.PrintStream capture = new java.io.PrintStream(buf, true, "UTF-8");
+        java.io.PrintStream oldOut = System.out, oldErr = System.err;
+        System.setOut(capture);
+        System.setErr(capture);
+        boolean ok = true;
+        try {
+            run(target.getAbsolutePath(), pdfs);
+        } catch (Exception e) {
+            ok = false;
+            capture.println("ERROR: " + e);
+        } finally {
+            System.setOut(oldOut);
+            System.setErr(oldErr);
+        }
+
+        JTextArea area = new JTextArea(buf.toString("UTF-8"), 16, 70);
+        area.setEditable(false);
+        JOptionPane.showMessageDialog(null, new JScrollPane(area),
+                ok ? "Done - " + target.getName() : "Failed",
+                ok ? JOptionPane.INFORMATION_MESSAGE : JOptionPane.ERROR_MESSAGE);
+        if (ok && Desktop.isDesktopSupported()) {
+            try { Desktop.getDesktop().open(target); } catch (Exception ignored) { }
+        }
     }
 
     // ---------- input handling ----------
