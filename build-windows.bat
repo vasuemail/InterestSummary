@@ -12,6 +12,7 @@ copy target\interest-consolidator-1.0.jar stage\ >nul
 
 jpackage --type app-image ^
   --name InterestConsolidator ^
+  --win-console ^
   --input stage ^
   --main-jar interest-consolidator-1.0.jar ^
   --main-class com.example.InterestConsolidator ^
